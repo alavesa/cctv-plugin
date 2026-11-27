@@ -124,12 +124,15 @@ public final class MonitorManager {
         this.store = new MonitorStore(plugin.getDataFolder().toPath().resolve("monitors.yml"), log);
         this.cache = new SnapshotCache(cfg.cacheTtlTicks);
         this.colors = new BlockColors(log);
-        this.renderer = new FeedRenderer(new BlockLook(colors, log));
+        this.blockLook = new BlockLook(colors, log);
+        this.renderer = new FeedRenderer(blockLook);
         this.monitorKey = new NamespacedKey(plugin, "monitor");
         this.placerKey = new NamespacedKey(plugin, "monitor_placer");
         this.partKey = new NamespacedKey(plugin, "part");
         this.pool = newPool(cfg.threads);
     }
+
+    private final BlockLook blockLook;
 
     /** FancyNpcs body doubles (viewer, where the NPC stands); set by the plugin, empty without FancyNpcs. */
     public void setNpcBodies(java.util.function.Supplier<List<Map.Entry<Player, Location>>> bodies) {
@@ -206,6 +209,11 @@ public final class MonitorManager {
 
     /** Places a monitor of a type against a clicked block face. */
     public Placed place(String typeKey, Block clicked, BlockFace face, Player placer) {
+        return place(typeKey, clicked, face, placer, placer == null ? BlockFace.NORTH : placer.getFacing().getOppositeFace());
+    }
+
+    /** @param deskFacing the way a desk monitor's screen faces (a player placing one faces the opposite way) */
+    public Placed place(String typeKey, Block clicked, BlockFace face, @Nullable Player placer, BlockFace deskFacing) {
         MonitorConfig.Type type = cfg.types.get(typeKey.toLowerCase(Locale.ROOT));
         if (type == null) return new Placed(PlaceResult.UNKNOWN_TYPE, null);
         BlockFace facing;
@@ -213,7 +221,7 @@ public final class MonitorManager {
         if (type.mount() == MonitorConfig.Mount.DESK) {
             if (face != BlockFace.UP) return new Placed(PlaceResult.BAD_FACE, null);
             back = clicked.getRelative(BlockFace.UP);
-            facing = placer.getFacing().getOppositeFace();
+            facing = deskFacing;
             if (!back.getType().isAir() || back.getRelative(facing).isSolid()) {
                 return new Placed(PlaceResult.NO_ROOM, null);
             }
@@ -661,7 +669,7 @@ public final class MonitorManager {
             }
         }
         if (m.rendering || tick < m.nextFrameAt) {
-            if (tick < m.staticUntil && m.shown == Screen.State.LIVE) restamp(m, Screen.State.STATIC);
+            if (tick < m.staticUntil && m.shown == Screen.State.LIVE) restamp(m, Screen.State.SWITCH);
             return;
         }
         submit(m, cams, w, h);
@@ -759,8 +767,8 @@ public final class MonitorManager {
                 if (result == null || !byId.containsKey(m.id) || m.frames == null) return;
                 m.renderMsAvg = m.frameCount == 0 ? ms : m.renderMsAvg * 0.8 + ms * 0.2;
                 m.frameCount++;
-                Screen.State st = tick < m.staticUntil ? Screen.State.STATIC : Screen.State.LIVE;
-                publish(m, result, rw, rh, scale, st, style);
+                Screen.State st = tick < m.staticUntil ? Screen.State.SWITCH : Screen.State.LIVE;
+                publish(m, result, rw, rh, scale, st, style, cfg.osd ? osd(m, cams) : null);
                 m.shownKey = "LIVE";
             });
         });
@@ -821,30 +829,50 @@ public final class MonitorManager {
     private FeedRenderer.Ent[] entities(World w, Location eye, FeedRenderer.Pose p) {
         double d = cfg.maxDistance;
         List<FeedRenderer.Ent> out = new ArrayList<>();
+        List<Display> displays = new ArrayList<>();
         for (Entity e : w.getNearbyEntities(eye, d, d, d)) {
-            if (e instanceof Hanging || e instanceof Display || e instanceof Interaction) continue;
+            if (e instanceof Hanging || e instanceof Interaction) continue;
             if (e.getPersistentDataContainer().has(partKey)) continue; // camera anchors, monitor parts
+            if (e instanceof Display dp) {
+                if (cfg.drawDisplays) displays.add(dp);
+                continue;
+            }
             if (e instanceof Player pl && pl.getGameMode() == GameMode.SPECTATOR) continue;
             if (e instanceof LivingEntity le && le.isInvisible()) continue;
             if (e instanceof Player pl) {
                 out.add(figure(pl.getLocation(), pl.getBodyYaw(), skins.of(pl.getPlayerProfile().getProperties()),
-                        pl.getEquipment(), anim(pl)));
+                        pl.getEquipment(), anim(pl), 1.0));
                 continue;
             }
             if (e instanceof Mannequin mq) {
                 out.add(figure(mq.getLocation(), mq.getBodyYaw(), skins.of(mq.getProfile()),
-                        mq.getEquipment(), anim(mq)));
+                        mq.getEquipment(), anim(mq), 1.0));
                 continue;
             }
-            int base; // silhouette colour by category
-            if (e instanceof Monster) base = 0xB33A2E;
-            else if (e instanceof Animals) base = 0x8FA35A;
-            else if (e instanceof LivingEntity) base = 0x7FA0B0;
-            else if (e instanceof Item) base = 0xE0C040;
-            else base = 0x9A9A9A;
+            FeedRenderer.Ent mob = cfg.drawMobs ? mob(e) : null;
+            if (mob != null) {
+                out.add(mob);
+                continue;
+            }
+            String type = MobLooks.key(e);
+            int base = e instanceof Item it ? itemRgb(it.getItemStack())
+                    : e instanceof org.bukkit.entity.FallingBlock fb ? blockRgb(fb.getBlockData().getMaterial())
+                    : MobLooks.boxColour(type, e instanceof Monster, e instanceof Animals, e instanceof LivingEntity);
             BoundingBox b = e.getBoundingBox();
             out.add(new FeedRenderer.Ent(b.getMinX(), b.getMinY(), b.getMinZ(), b.getMaxX(), b.getMaxY(), b.getMaxZ(),
                     base, null));
+        }
+        if (!displays.isEmpty()) {
+            displays.sort(java.util.Comparator.comparingDouble(x -> x.getLocation().distanceSquared(eye)));
+            int n = 0;
+            for (Display dp : displays) {
+                if (n >= cfg.maxDisplays) break;
+                FeedRenderer.Ent ent = displayEnt(dp);
+                if (ent != null) {
+                    out.add(ent);
+                    n++;
+                }
+            }
         }
         // FancyNpcs body doubles are client-side NPCs (no server entity): draw the viewer where they stand
         for (Map.Entry<Player, Location> b : npcBodies.get()) {
@@ -853,9 +881,210 @@ public final class MonitorManager {
             Player pl = b.getKey();
             // the NPC stands still, looking where the viewer looked when they sat down
             out.add(figure(at, at.getYaw(), skins.of(pl.getPlayerProfile().getProperties()), pl.getEquipment(),
-                    new Figure.Anim(0, at.getPitch(), 0, 0, false, -1, Figure.Lying.NO, false, tick)));
+                    new Figure.Anim(0, at.getPitch(), 0, 0, false, -1, Figure.Lying.NO, false, tick), 1.0));
         }
         return out.toArray(new FeedRenderer.Ent[0]);
+    }
+
+    private static FeedRenderer.Ent ent(Body b) {
+        return new FeedRenderer.Ent(b.minX(), b.minY(), b.minZ(), b.maxX(), b.maxY(), b.maxZ(), 0, b);
+    }
+
+    /** A mob with a model of its own (humanoid figure, animal, creeper, spider), or null for the plain shaded box. */
+    private FeedRenderer.@org.jspecify.annotations.Nullable Ent mob(Entity e) {
+        if (!(e instanceof LivingEntity le)) return null;
+        String type = MobLooks.key(e);
+        Location at = le.getLocation();
+        MobLooks.Humanoid hum = MobLooks.humanoid(type);
+        if (hum != null) {
+            double size = hum.size() * (le instanceof org.bukkit.entity.Ageable ag && !ag.isAdult() ? 0.55 : 1);
+            return figure(at, le.getBodyYaw(), MobLooks.skin(hum), le.getEquipment(), anim(le), size);
+        }
+        Figure.Anim a = anim(le);
+        double h = le.getBoundingBox().getHeight();
+        int wool = 0;
+        if (le instanceof org.bukkit.entity.Sheep sh) {
+            org.bukkit.DyeColor c = sh.getColor();
+            wool = sh.isSheared() ? 0xE8B4B0 : c == null ? 0 : lighten(c.getColor().asRGB());
+        }
+        Solid q = MobLooks.quad(type, at.getX(), at.getY(), at.getZ(), le.getBodyYaw(), a, h, wool);
+        if (q == null) q = MobLooks.special(type, at.getX(), at.getY(), at.getZ(), le.getBodyYaw(), a, h,
+                le.getBoundingBox().getWidthX());
+        if (q == null && le instanceof Animals) { // an animal nobody drew a template for: a generic four-legged body
+            q = genericQuad(le, a);
+        }
+        return q == null ? null : ent(q);
+    }
+
+    private static int lighten(int rgb) {
+        int r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+        return Math.min(255, r + 60) << 16 | Math.min(255, g + 60) << 8 | Math.min(255, b + 60);
+    }
+
+    private Solid genericQuad(LivingEntity le, Figure.Anim a) {
+        BoundingBox bb = le.getBoundingBox();
+        double h = bb.getHeight(), wd = bb.getWidthX();
+        int rgb = MobLooks.boxColour(MobLooks.key(le), false, true, true);
+        double lh = h * 0.38, bh = h * 0.38, bw = wd * 0.7, bl = wd * 1.25, lw = Math.max(0.1, wd * 0.18);
+        double phase = a.limbPos() * 0.6662, amt = Math.min(1, a.limbAmount());
+        List<Solid.Part> parts = new ArrayList<>();
+        for (int i = 0; i < 4; i++) {
+            double sx = i % 2 == 0 ? -1 : 1, sz = i < 2 ? 1 : -1;
+            double x = sx * (bw / 2 - lw / 2), z = sz * (bl / 2 - lw / 2);
+            parts.add(new Solid.Part(x - lw / 2, 0, z - lw / 2, x + lw / 2, lh, z + lw / 2, darken(rgb), x, lh, z,
+                    Math.cos(phase + (i == 0 || i == 3 ? 0 : Math.PI)) * 1.4 * amt));
+        }
+        parts.add(new Solid.Part(-bw / 2, lh, -bl / 2, bw / 2, lh + bh, bl / 2, rgb));
+        double hs = wd * 0.45;
+        parts.add(new Solid.Part(-hs / 2, h - hs, bl / 2 - hs * 0.3, hs / 2, h, bl / 2 + hs * 0.9, rgb));
+        return new Solid(le.getLocation().getX(), le.getLocation().getY(), le.getLocation().getZ(), le.getBodyYaw(), parts,
+                a.hurt());
+    }
+
+    private static int darken(int rgb) {
+        return (rgb >> 16 & 255) * 4 / 5 << 16 | (rgb >> 8 & 255) * 4 / 5 << 8 | (rgb & 255) * 4 / 5;
+    }
+
+    // ---- display entities (block / item / text displays: models, signs, holograms)
+
+    private final NamespacedKey renderBoxKey = new NamespacedKey("cctv", "render_box");
+
+    /**
+     * A display entity as a coloured box. Block displays: the real block colour and size. Item displays: a block item
+     * is a cube of its block colour, other items a flat tile in the item's colour; an item with a custom model
+     * ({@code item_model}) is a box in a colour made from the model's id, because a feed cannot read resource-pack models.
+     * Text displays: a lit panel the size of the text. A plugin can give its display the exact size and colour with the
+     * persistent-data string {@code cctv:render_box} = {@code "<width>,<height>,<depth>,<rrggbb>"} (blocks, centred on
+     * the entity's feet-to-top axis); {@code "none"} hides the display from feeds.
+     */
+    private FeedRenderer.@org.jspecify.annotations.Nullable Ent displayEnt(Display dp) {
+        String tag = dp.getPersistentDataContainer().get(renderBoxKey, org.bukkit.persistence.PersistentDataType.STRING);
+        if ("none".equalsIgnoreCase(tag)) return null;
+        org.bukkit.util.Transformation tr = dp.getTransformation();
+        org.joml.Vector3f t = tr.getTranslation(), sc = tr.getScale();
+        Location at = dp.getLocation();
+        double sx = Math.abs(sc.x), sy = Math.abs(sc.y), sz = Math.abs(sc.z);
+        double lw, lh, ld;
+        double cx, cy, cz; // centre in the display's own space (before its left rotation)
+        int rgb;
+        boolean thin = false;
+        if (tag != null) {
+            String[] parts = tag.split(",");
+            try {
+                lw = Double.parseDouble(parts[0].trim());
+                lh = Double.parseDouble(parts[1].trim());
+                ld = Double.parseDouble(parts[2].trim());
+                rgb = Integer.parseInt(parts[3].trim(), 16);
+            } catch (RuntimeException ex) {
+                return null;
+            }
+            cx = t.x;
+            cy = t.y + lh / 2;
+            cz = t.z;
+        } else if (dp instanceof org.bukkit.entity.BlockDisplay bd) {
+            lw = sx;
+            lh = sy;
+            ld = sz;
+            rgb = blockRgb(bd.getBlock().getMaterial());
+            cx = t.x + sx / 2;
+            cy = t.y + sy / 2;
+            cz = t.z + sz / 2;
+        } else if (dp instanceof org.bukkit.entity.ItemDisplay id) {
+            ItemStack st = id.getItemStack();
+            if (st == null || st.isEmpty()) return null;
+            rgb = itemRgb(st);
+            boolean block = st.getType().isBlock() && !st.hasItemMeta();
+            lw = sx;
+            lh = sy;
+            ld = block ? sz : Math.max(0.04, sz * 0.08);
+            thin = !block;
+            cx = t.x;
+            cy = t.y;
+            cz = t.z;
+        } else if (dp instanceof org.bukkit.entity.TextDisplay td) {
+            net.kyori.adventure.text.Component c = td.text();
+            String plain = net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer.plainText().serialize(c);
+            if (plain.isBlank()) return null;
+            String[] lines = plain.split("\\R");
+            int longest = 1;
+            for (String ln : lines) longest = Math.max(longest, ln.length());
+            lw = Math.min(8, longest * 0.15 * sx);
+            lh = Math.min(6, lines.length * 0.25 * sy);
+            ld = 0.03;
+            thin = true;
+            net.kyori.adventure.text.format.TextColor tc = c.color();
+            int text = tc == null ? 0xFFFFFF : tc.value();
+            org.bukkit.Color bg = td.getBackgroundColor();
+            int back = bg == null ? 0x1A1A1A : bg.asRGB();
+            rgb = mix(back, text, 0.5);
+            cx = t.x;
+            cy = t.y + lh / 2;
+            cz = t.z;
+        } else {
+            return null;
+        }
+        if (lw < 0.02 && lh < 0.02) return null;
+        // the left rotation's turn about the vertical axis; tilts are not drawn
+        org.joml.Vector3f euler = tr.getLeftRotation().getEulerAnglesYXZ(new org.joml.Vector3f());
+        double ya = euler.y;
+        double rx = cx * Math.cos(ya) + cz * Math.sin(ya), rz = -cx * Math.sin(ya) + cz * Math.cos(ya);
+        // entity space -> world: the entity's yaw (Minecraft convention, x = its left)
+        double er = Math.toRadians(at.getYaw());
+        double wx = at.getX() + rx * Math.cos(er) - rz * Math.sin(er), wz = at.getZ() + rx * Math.sin(er) + rz * Math.cos(er);
+        float yaw = (float) (at.getYaw() - Math.toDegrees(ya));
+        if (thin && dp.getBillboard() != Display.Billboard.FIXED) yaw = at.getYaw();
+        List<Solid.Part> box = List.of(new Solid.Part(-lw / 2, 0, -ld / 2, lw / 2, lh, ld / 2, rgb));
+        return ent(new Solid(wx, at.getY() + cy - lh / 2, wz, yaw, box, false));
+    }
+
+    private static int mix(int a, int b, double f) {
+        int r = (int) ((a >> 16 & 255) * (1 - f) + (b >> 16 & 255) * f), g = (int) ((a >> 8 & 255) * (1 - f) + (b >> 8 & 255) * f),
+                bl = (int) ((a & 255) * (1 - f) + (b & 255) * f);
+        return r << 16 | g << 8 | bl;
+    }
+
+    private int blockRgb(Material m) {
+        return m == null || m.isAir() ? 0x808080 : blockLook.rgb(m, 0);
+    }
+
+    /** Colour of an item: its block's colour, else a stable colour made from its name (or custom model id). */
+    private int itemRgb(ItemStack st) {
+        if (st == null || st.isEmpty()) return 0xE0C040;
+        Material m = st.getType();
+        if (st.hasItemMeta() && st.getItemMeta().hasItemModel()) return hashColour(st.getItemMeta().getItemModel().asString());
+        if (m.isBlock()) return blockRgb(m);
+        String n = m.name();
+        if (n.startsWith("LEATHER_") && st.getItemMeta() instanceof org.bukkit.inventory.meta.LeatherArmorMeta lm) return lm.getColor().asRGB();
+        int armour = armourRgb(st);
+        if (armour != 0) return armour;
+        if (n.contains("DIAMOND")) return 0x52D6D0;
+        if (n.contains("GOLD")) return 0xE6C34A;
+        if (n.contains("IRON")) return 0xC9CBCE;
+        if (n.contains("NETHERITE")) return 0x4B4547;
+        if (n.contains("COPPER")) return 0xB8694A;
+        if (n.contains("EMERALD")) return 0x2ED16A;
+        if (n.contains("REDSTONE")) return 0xD02020;
+        if (n.contains("LAPIS")) return 0x2A4ACF;
+        if (n.contains("COAL")) return 0x2A2A2A;
+        if (n.contains("WOODEN") || n.contains("STICK") || n.contains("BOW")) return 0x9A7A4A;
+        if (n.contains("STONE_") || n.contains("FLINT")) return 0x8A8A8A;
+        return hashColour(n);
+    }
+
+    private static int hashColour(String s) {
+        int h = s.hashCode() * 0x9E3779B1;
+        float hue = ((h >>> 8) & 0xFFFF) / 65535f;
+        // HSB -> RGB without java.awt (a headless server JRE may not have it): saturation 0.55, brightness 0.85
+        float h6 = hue * 6, f = h6 - (float) Math.floor(h6), v = 0.85f, pq = v * (1 - 0.55f), q = v * (1 - 0.55f * f), tt = v * (1 - 0.55f * (1 - f));
+        float[] c = switch ((int) h6 % 6) {
+            case 0 -> new float[]{v, tt, pq};
+            case 1 -> new float[]{q, v, pq};
+            case 2 -> new float[]{pq, v, tt};
+            case 3 -> new float[]{pq, q, v};
+            case 4 -> new float[]{tt, pq, v};
+            default -> new float[]{v, pq, q};
+        };
+        return (int) (c[0] * 255) << 16 | (int) (c[1] * 255) << 8 | (int) (c[2] * 255);
     }
 
     /** A player's arm swing (main thread); its figures swing the right arm for the next few ticks. */
@@ -907,7 +1136,7 @@ public final class MonitorManager {
 
     private static FeedRenderer.Ent figure(Location at, float bodyYaw, int[] skin,
                                            org.bukkit.inventory.@org.jspecify.annotations.Nullable EntityEquipment eq,
-                                           Figure.Anim anim) {
+                                           Figure.Anim anim, double size) {
         int[] armour = new int[4];
         if (eq != null) {
             armour[0] = armourRgb(eq.getHelmet());
@@ -915,7 +1144,7 @@ public final class MonitorManager {
             armour[2] = armourRgb(eq.getLeggings());
             armour[3] = armourRgb(eq.getBoots());
         }
-        Figure f = new Figure(at.getX(), at.getY(), at.getZ(), bodyYaw, skin, armour, anim);
+        Figure f = new Figure(at.getX(), at.getY(), at.getZ(), bodyYaw, skin, armour, anim, size);
         return new FeedRenderer.Ent(f.minX(), f.minY(), f.minZ(), f.maxX(), f.maxY(), f.maxZ(), 0, f);
     }
 
@@ -947,6 +1176,29 @@ public final class MonitorManager {
 
     /** Cuts an image (iw x ih at the given upscale) into tiles, stamps the sentinel and pushes to watchers. */
     private void publish(Monitor m, byte[] img, int iw, int ih, int scale, Screen.State state, int style) {
+        publish(m, img, iw, ih, scale, state, style, null);
+    }
+
+    /** The on-screen display of a live feed: camera, clock, REC (blinks with every frame), look. */
+    private Osd.Info osd(Monitor m, List<Camera> cams) {
+        java.time.LocalDateTime now = java.time.LocalDateTime.now();
+        boolean quad = m.mode == Monitor.Mode.QUAD && cams.size() > 1;
+        Camera c = cams.getFirst();
+        String look = switch (look(c)) {
+            case 1 -> "NIGHT VISION";
+            case 2 -> "THERMAL";
+            default -> "";
+        };
+        List<String> labels = null;
+        if (quad) {
+            labels = new ArrayList<>();
+            for (Camera q : cams) labels.add(q.id());
+        }
+        return new Osd.Info(c.id().toLowerCase(Locale.ROOT).startsWith("cam") ? c.id() : "CAM " + c.id(), c.name(), now.format(java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")),
+                now.format(java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss")), (m.frameCount & 1) == 0, look, labels);
+    }
+
+    private void publish(Monitor m, byte[] img, int iw, int ih, int scale, Screen.State state, int style, Osd.@Nullable Info osd) {
         if (m.renderers == null) return;
         int tw = m.type.width(), th = m.type.height();
         for (int i = 0; i < tw; i++) {
@@ -963,9 +1215,10 @@ public final class MonitorManager {
                     }
                 }
                 Screen.stamp(tile, state, style, m.type.flat());
-                m.renderers[t].changed();
             }
         }
+        if (osd != null) Osd.draw(m.tiles, tw, th, osd);
+        for (int t = 0; t < tw * th; t++) m.renderers[t].changed();
         m.shown = state;
         push(m);
     }
@@ -974,8 +1227,7 @@ public final class MonitorManager {
     private void restamp(Monitor m, Screen.State state) {
         if (m.renderers == null || m.shown == state) return;
         for (int t = 0; t < m.tileCount(); t++) {
-            m.tiles[t][1] = state == Screen.State.STATIC ? MapColors.pixel(MapColors.SNOW, 1)
-                    : MapColors.pixel(MapColors.SNOW, 2);
+            m.tiles[t][1] = state.code;
             m.renderers[t].changed();
         }
         m.shown = state;

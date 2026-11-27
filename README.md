@@ -23,6 +23,10 @@ Docs: [build & install](docs/BUILD.md) · [resource pack: standalone or merged](
 `// ===== CCTV BEGIN/END =====` blocks; the logic is in `assets/cctv/shaders/include/`. Everything else is in the
 `cctv` namespace. If another pack overrides the same files, see [docs/HUD.md](docs/HUD.md#if-another-pack-also-overrides-coretextvsh--textfsh).
 
+**0.8.0:** monitors got an on-screen display (camera, REC, clock, look), animated camera-switch transitions and a
+signal-lost look, and the feeds draw mobs in their proportions, display entities, dropped items and more - see
+[docs/MONITORS.md](docs/MONITORS.md). `/cctv monitor place <type> <x> <y> <z> <dir>` places a monitor without an item.
+
 ## Build
 
 ```

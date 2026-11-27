@@ -26,7 +26,7 @@ import org.jspecify.annotations.Nullable;
 final class MonitorCommand {
 
     static final List<String> SUBS = List.of("give", "bind", "cycle", "mode", "quad", "power", "remove", "list",
-            "info", "cleanmaps");
+            "info", "cleanmaps", "place");
 
     private final MonitorManager monitors;
     private final CameraManager cameras;
@@ -52,6 +52,7 @@ final class MonitorCommand {
             case "info" -> info(s, r);
             case "list" -> list(s);
             case "cleanmaps" -> cleanMaps(s, r);
+            case "place" -> place(s, r);
             default -> msg(s, "usage", Messages.p("usage", "/cctv monitor <" + String.join("|", SUBS) + ">"));
         }
     }
@@ -59,6 +60,42 @@ final class MonitorCommand {
     void perf(CommandSender s) {
         msg(s, "perf-header");
         for (String line : monitors.perf()) s.sendMessage(Component.text(" " + line, NamedTextColor.GRAY));
+    }
+
+    /**
+     * place &lt;type&gt; &lt;x&gt; &lt;y&gt; &lt;z&gt; &lt;north|east|south|west&gt; [world]: places a monitor without an item (scripts, rebuilding a map).
+     * x y z is the block the monitor is mounted ON (the wall behind a wall monitor, the block under a desk monitor);
+     * the direction is the way the screen faces.
+     */
+    private void place(CommandSender s, String[] a) {
+        if (a.length < 5) {
+            msg(s, "usage", Messages.p("usage", "/cctv monitor place <type> <x> <y> <z> <north|east|south|west> [world]"));
+            return;
+        }
+        org.bukkit.World w = a.length >= 6 ? Bukkit.getWorld(a[5]) : s instanceof Player p ? p.getWorld() : Bukkit.getWorlds().getFirst();
+        org.bukkit.block.BlockFace face;
+        try {
+            face = org.bukkit.block.BlockFace.valueOf(a[4].toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            msg(s, "usage", Messages.p("usage", "direction: north, east, south or west"));
+            return;
+        }
+        if (w == null) {
+            msg(s, "usage", Messages.p("usage", "no such world"));
+            return;
+        }
+        MonitorManager.Placed placed;
+        try {
+            org.bukkit.block.Block b = w.getBlockAt(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
+            MonitorConfig.Type type = monitors.config().types.get(a[0].toLowerCase(Locale.ROOT));
+            boolean desk = type != null && type.mount() == MonitorConfig.Mount.DESK;
+            placed = monitors.place(a[0], b, desk ? org.bukkit.block.BlockFace.UP : face, null, face);
+        } catch (NumberFormatException e) {
+            msg(s, "usage", Messages.p("usage", "x y z must be whole numbers"));
+            return;
+        }
+        s.sendMessage(Component.text(placed.result() == MonitorManager.PlaceResult.OK
+                ? "Placed monitor " + placed.monitor().id() : "Could not place: " + placed.result(), NamedTextColor.GRAY));
     }
 
     /** give &lt;type&gt; [player] [amount] */
@@ -273,6 +310,8 @@ final class MonitorCommand {
                     : pos == 2 ? filter(Stream.of("live", "snapshot", "shader", "quad"), cur) : List.of();
             case "power" -> pos == 1 ? filter(ids, cur) : pos == 2 ? filter(Stream.of("on", "off"), cur) : List.of();
             case "remove", "info" -> pos == 1 ? filter(ids, cur) : List.of();
+            case "place" -> pos == 1 ? filter(monitors.config().types.keySet().stream(), cur)
+                    : pos == 5 ? filter(Stream.of("north", "east", "south", "west"), cur) : List.of();
             case "cleanmaps" -> pos == 1 ? filter(Stream.of("confirm"), cur) : List.of();
             default -> List.of();
         };

@@ -3,7 +3,7 @@ plugins {
 }
 
 group = "fi.alavesa"
-version = "0.7.0"
+version = "0.8.0"
 
 repositories {
     mavenCentral()
@@ -16,6 +16,16 @@ dependencies {
     compileOnly("io.papermc.paper:paper-api:26.2.build.135-stable")
     // The server's own netty, compile-only: the same-port pack delivery hooks the Minecraft listening channel.
     compileOnly(fileTree("libs") { include("netty-*.jar") })
+
+    testImplementation("io.papermc.paper:paper-api:26.2.build.135-stable")
+    testImplementation(platform("org.junit:junit-bom:5.11.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
+    testLogging { events("failed", "skipped") }
 }
 
 tasks.withType<JavaCompile>().configureEach {

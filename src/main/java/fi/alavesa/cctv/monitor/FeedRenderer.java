@@ -37,7 +37,7 @@ public final class FeedRenderer {
 
     /** Entity bounding box and silhouette colour (0xRRGGBB); a figure, when set, is drawn instead of the box. */
     public record Ent(double minX, double minY, double minZ, double maxX, double maxY, double maxZ, int rgb,
-                      @org.jspecify.annotations.Nullable Figure figure) {
+                      @org.jspecify.annotations.Nullable Body figure) {
     }
 
     /**
@@ -107,7 +107,7 @@ public final class FeedRenderer {
         private long lastKey = Long.MIN_VALUE;
         private ChunkSnapshot last;
         private final float[] sky = new float[3]; // scratch, reused for every pixel
-        private final Figure.Hit fig = new Figure.Hit();
+        private final Body.Hit fig = new Body.Hit();
 
         Walker(Job job, BlockLook look, Pose p, Ent[] ents) {
             this.job = job;

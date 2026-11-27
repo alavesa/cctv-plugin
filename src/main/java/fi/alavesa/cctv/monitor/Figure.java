@@ -11,7 +11,7 @@ package fi.alavesa.cctv.monitor;
  * is 32 px tall and drawn at 0.9375 scale (1.875 blocks), like the client. Each part turns about its joint (neck,
  * shoulders, hips); a ray is moved into the part's own space instead of moving the boxes.
  */
-final class Figure {
+final class Figure implements Body {
 
     /** Pose and animation state, sampled on the main thread. */
     record Anim(float headYaw, float headPitch, float limbPos, float limbAmount, boolean sneaking, float swing,
@@ -22,6 +22,8 @@ final class Figure {
     enum Lying { NO, PRONE, ON_BACK }
 
     static final double SCALE = 0.9375 / 16;
+    /** blocks per skin pixel of THIS figure (SCALE times the size factor: an enderman is drawn 1.6x) */
+    private final double scale;
 
     /** x0 y0 z0 x1 y1 z1 | u v | overlay u v | armour slot (head, chest, legs) | joint x y z */
     private static final double[][] PARTS = {
@@ -50,6 +52,12 @@ final class Figure {
      * @param armour  ARGB of helmet, chestplate, leggings, boots; 0 = none
      */
     Figure(double x, double y, double z, float bodyYaw, int[] skin, int[] armour, Anim a) {
+        this(x, y, z, bodyYaw, skin, armour, a, 1.0);
+    }
+
+    /** @param size 1 = a player; 1.6 = a figure 1.6 times as large (enderman, iron golem) */
+    Figure(double x, double y, double z, float bodyYaw, int[] skin, int[] armour, Anim a, double size) {
+        this.scale = SCALE * size;
         this.x = x;
         this.y = y;
         this.z = z;
@@ -88,46 +96,47 @@ final class Figure {
             chain[i] = java.util.Arrays.copyOf(c, n);
         }
         boolean flat = a.lying() != Lying.NO;
-        radius = (flat ? 34 : 12) * SCALE;
-        height = (flat ? 12 : 32) * SCALE;
+        radius = (flat ? 34 : 12) * scale;
+        height = (flat ? 12 : 32) * scale;
     }
 
-    double minX() {
+    @Override
+    public double minX() {
         return x - radius;
     }
 
-    double maxX() {
+    @Override
+    public double maxX() {
         return x + radius;
     }
 
-    double minZ() {
+    @Override
+    public double minZ() {
         return z - radius;
     }
 
-    double maxZ() {
+    @Override
+    public double maxZ() {
         return z + radius;
     }
 
-    double minY() {
+    @Override
+    public double minY() {
         return y;
     }
 
-    double maxY() {
+    @Override
+    public double maxY() {
         return y + height;
     }
 
     /** Result of {@link #hit}: distance, the face's axis for shading (0 x, 1 y, 2 z) and its colour. */
-    static final class Hit {
-        double t;
-        int axis;
-        int rgb;
-    }
-
     /** Nearest hit of the ray (origin o, direction d) closer than {@code max}; fills {@code out}, returns true. */
-    boolean hit(double ox, double oy, double oz, double dx, double dy, double dz, double max, Hit out) {
+    @Override
+    public boolean hit(double ox, double oy, double oz, double dx, double dy, double dz, double max, Hit out) {
         double rx = ox - x, ry = oy - y, rz = oz - z;
-        double[] o0 = {(rx * lx + rz * lz) / SCALE, ry / SCALE, (rx * fx + rz * fz) / SCALE};
-        double[] d0 = {(dx * lx + dz * lz) / SCALE, dy / SCALE, (dx * fx + dz * fz) / SCALE};
+        double[] o0 = {(rx * lx + rz * lz) / scale, ry / scale, (rx * fx + rz * fz) / scale};
+        double[] d0 = {(dx * lx + dz * lz) / scale, dy / scale, (dx * fx + dz * fz) / scale};
         double[] o = new double[3], d = new double[3];
         boolean found = false;
         for (int pi = 0; pi < PARTS.length; pi++) {

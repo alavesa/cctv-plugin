@@ -45,6 +45,8 @@ public final class MonitorConfig {
     public final int cacheTtlTicks;
     public final boolean pushFrames;
     public final double snapshotIntervalSeconds;
+    public final boolean drawMobs, drawDisplays, osd;
+    public final int maxDisplays;
     public final int bootTicks;
     public final int switchStaticTicks;
     public final double governorHighMspt;
@@ -64,6 +66,10 @@ public final class MonitorConfig {
         threads = Math.clamp(c.getInt(p + "render.threads", 2), 1, 8);
         cacheTtlTicks = Math.max(20, c.getInt(p + "render.chunk-cache-seconds", 8) * 20);
         pushFrames = c.getBoolean(p + "render.push-frames", true);
+        drawMobs = c.getBoolean(p + "render.draw-mobs", true);
+        drawDisplays = c.getBoolean(p + "render.draw-displays", true);
+        maxDisplays = Math.clamp(c.getInt(p + "render.max-displays", 300), 0, 5000);
+        osd = c.getBoolean(p + "osd", true);
         snapshotIntervalSeconds = Math.clamp(c.getDouble(p + "snapshot-interval-seconds", 2.0), 1.0, 10.0);
         bootTicks = Math.max(0, (int) (c.getDouble(p + "boot-seconds", 2.0) * 20));
         switchStaticTicks = Math.max(0, c.getInt(p + "switch-static-ticks", 10));

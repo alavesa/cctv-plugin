@@ -27,7 +27,9 @@ public final class Screen {
     /** Screen state; each maps to one fixed pixel value the shader decodes. */
     public enum State {
         LIVE(pixel(SNOW, 2)), STATIC(pixel(SNOW, 1)), NO_SIGNAL(pixel(SNOW, 0)), OFFLINE(pixel(SNOW, 3)),
-        BOOT(pixel(BLACK, 2)), OFF(pixel(BLACK, 0));
+        BOOT(pixel(BLACK, 2)), OFF(pixel(BLACK, 0)),
+        /** the burst between two cameras: tearing, colour split, roll and a flash, animated by the shader (0x151515) */
+        SWITCH(pixel(BLACK, 1));
 
         final byte code;
 

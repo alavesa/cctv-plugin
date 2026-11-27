@@ -151,6 +151,15 @@ monitors:
     chunk-cache-seconds: 8
     # send each new frame to watchers immediately (otherwise vanilla item-frame updates, every 10 ticks)
     push-frames: true
+    # draw mobs with their own proportions (zombies, skeletons, villagers, endermen, golems and armour stands as
+    # posed figures; pigs, cows, sheep, horses, wolves, creepers, spiders ... as coloured boxes with walking legs)
+    draw-mobs: true
+    # draw block / item / text display entities (models made of displays, holograms, signs) as coloured boxes
+    draw-displays: true
+    # at most this many display entities per frame (nearest first)
+    max-displays: 300
+  # on-screen display burnt into the live picture: camera name, REC dot, clock, look and corner brackets
+  osd: true
   # snapshot mode (and the governor's last level): one frame every this many seconds
   snapshot-interval-seconds: 2.0
   boot-seconds: 2.0

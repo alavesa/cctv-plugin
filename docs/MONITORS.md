@@ -61,12 +61,22 @@ well as a security monitor. It is not video.
 - `/cctv monitor mode here <live|snapshot|shader|quad>` and `/cctv monitor power here <on|off>`.
 - Right-click a screen to open the camera it shows full-screen (a cancellable `MonitorInteractEvent` fires first).
 
+## On-screen display and transitions (0.8.0)
+
+The live picture carries an on-screen display burnt into the map pixels at full 128 px per tile (`monitors.osd`): the
+camera id and name, a REC dot that blinks with every frame, the date and clock, the camera's look (NIGHT VISION /
+THERMAL) and viewfinder brackets (a quad shows one label per quadrant). On the GPU: a switch between two cameras is a
+burst of tearing bands, colour split, vertical-hold roll, snow and a flash (flat TVs: a digital wipe over broken
+macroblocks); CAMERA OFFLINE / POWER FAILURE is dark glass with interference, a hold roll and blinking text; NO SIGNAL
+colour bars hunt and a sweep searches down the glass; boot warms the phosphor and types its text in.
+
 ## Screen states (all but LIVE are drawn by the shader)
 
 | State | When | Server cost |
 |---|---|---|
 | LIVE | camera online, someone watching | ray-cast at `render.fps` |
-| STATIC | for `switch-static-ticks` after a cycle switch | none (state pixel only) |
+| SWITCH | for `switch-static-ticks` after a cycle switch (the burst above) | none (state pixel only) |
+| STATIC | standby snow | none (state pixel only) |
 | NO SIGNAL (colour bars) | no camera bound / camera removed | one frame, sent once |
 | CAMERA OFFLINE / POWER FAILURE | camera destroyed, disabled or unpowered | one frame, sent once |
 | BOOTING (sweep) | `boot-seconds` after placing or powering on | one frame |

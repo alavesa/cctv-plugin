@@ -55,6 +55,7 @@ const float CRT_GAIN = 1.10;            // overall brightness; screens light the
 const float CRT_SOFT = 0.55;            // blend toward a 5-tap blur: smooths the server's dither pattern into tone
                                         // (0 = razor-sharp map pixels, 1 = fully blurred)
 const float CRT_BOOT_SECONDS = 2.0;     // length of one boot-sweep loop
+const float CCTV_SWITCH_HZ = 1.8;       // camera-switch burst loops per second (the server shows it for about half a second)
 // ---- flat panel (LCD) tuning: nothing here varies across a tile, so a multi-tile wall reads as ONE screen ---------
 const float FLAT_SOFT = 0.40;           // dither smoothing, as CRT_SOFT
 const float FLAT_CONTRAST = 1.08;       // LCD punch around mid grey
@@ -163,6 +164,17 @@ vec4 cctv_flat(sampler2D tex, vec2 uv, ivec3 state, ivec3 style, float t) {
         float phase = fract(t / CRT_BOOT_SECONDS);                  // BOOT: backlight up, then the blue screen
         col = vec3(0.05, 0.05, 0.07) * smoothstep(0.0, 0.3, phase)
                 + (bg ? cctv_flat_blue(p, t) : img) * smoothstep(0.45, 0.8, phase);
+    } else if (cctv_rgb(state, 0x151515)) {
+        // SWITCH: a digital wipe sweeps over the new picture; behind the edge broken macroblocks, on it a bright line
+        float ph = fract(t * CCTV_SWITCH_HZ);
+        float edge = ph * 1.25 - 0.12;
+        float xx = uv.x;
+        ivec2 b = ivec2(floor(vec2(p) / FLAT_BLOCK));
+        float h = cctv_hash(vec2(b) + floor(t * 14.0) * vec2(5.0, 11.0));
+        vec3 blk = texelFetch(tex, clamp(b * int(FLAT_BLOCK) + ivec2(int(FLAT_BLOCK) / 2), ivec2(1), ivec2(126)), 0).rgb;
+        vec3 broken = h < 0.5 ? blk * 0.5 : vec3(cctv_hash(vec2(p) + floor(t * 14.0))) * 0.5;
+        col = xx < edge ? img : broken;
+        col += vec3(0.7, 0.85, 1.0) * smoothstep(0.03, 0.0, abs(xx - edge)) * 0.9;
     } else if (cctv_rgb(state, 0xDCDCDC) && bg) {
         col = cctv_flat_blue(p, t);                                 // STANDBY: blue screen + the server's text
     } else if (cctv_rgb(state, 0xDCDCDC)) {
@@ -207,16 +219,43 @@ vec4 cctv_crt(vec4 color, sampler2D tex, vec2 uv) {
     if (cctv_rgb(state, 0xB4B4B4)) {
         // NO SIGNAL: colour bars, darker strip at the bottom, the server's text on top
         col = cu.y > 0.78 ? cctv_bars(1.0 - cu.x) * 0.35 : cctv_bars(cu.x);
+        col *= 0.92 + 0.08 * sin(t * 3.0 + cu.y * 6.0);                       // the signal hunts a little
+        col += vec3(0.5, 0.6, 0.7) * 0.18 * smoothstep(0.04, 0.0, abs(cu.y - fract(t * 0.35))); // a sweep searching down the glass
         col = mix(col, vec3(1.0), textMask);
     } else if (cctv_rgb(state, 0x878787)) {
-        // OFFLINE: the server's dark text frame with light snow
-        col = img + vec3(n * 0.12);
+        // OFFLINE / SIGNAL LOST: dark glass, tearing interference and a hold roll, the server's text blinking on top
+        float slip = (cctv_hash(vec2(floor(cu.y * 40.0), floor(t * 9.0))) - 0.5) * 0.06;
+        float row = cctv_hash(vec2(floor(cu.y * 90.0), floor(t * 18.0)));
+        vec3 noise = vec3(n * (0.10 + 0.28 * step(0.82, row)));
+        float blink = step(0.3, fract(t * 0.8));
+        float bar = smoothstep(0.08, 0.0, abs(fract(cu.y - t * 0.22) - 0.5)) * 0.10;
+        col = noise + vec3(bar) + img * mix(0.35, 1.0, blink) + vec3(0.0, 0.0, 0.015);
+        col = mix(col, col.gbr * 0.8, step(0.97, row) * 0.6); // the odd colour-slipped line
+        col *= 1.0 + slip;
     } else if (cctv_rgb(state, 0x191919)) {
         // BOOT: a bright line opening from the centre, then the text
         float phase = fract(t / CRT_BOOT_SECONDS);
         float open = smoothstep(0.0, 0.6, phase);
         float band = smoothstep(open * 0.5 + 0.01, open * 0.5, abs(cu.y - 0.5));
-        col = mix(vec3(0.0), vec3(0.6, 0.7, 0.8), band * (1.0 - open * 0.7)) + img * step(0.6, phase);
+        float reveal = step(cu.x, clamp((phase - 0.6) / 0.28, 0.0, 1.0)); // the text types in from the left
+        col = mix(vec3(0.0), vec3(0.6, 0.7, 0.8), band * (1.0 - open * 0.7)) + img * step(0.6, phase) * reveal;
+        col *= smoothstep(0.0, 0.25, phase);                              // phosphor warming up
+    } else if (cctv_rgb(state, 0x151515)) {
+        // SWITCH: between two cameras. Tearing bands, a colour split, a vertical-hold roll and snow, all dying out
+        // over the burst; the new picture is already in the texture, so it surfaces as the effect fades.
+        float ph = fract(t * CCTV_SWITCH_HZ);
+        float k = 1.0 - ph;
+        float bandId = floor(cu.y * 26.0);
+        float on = step(0.55, cctv_hash(vec2(bandId, floor(t * 13.0))));
+        float tear = (cctv_hash(vec2(bandId, floor(t * 26.0))) - 0.5) * 0.22 * k * on;
+        vec2 su = vec2(cu.x + tear, fract(cu.y + 0.42 * k * k * k));
+        ivec2 sp = clamp(ivec2(su * 128.0), ivec2(1), ivec2(126));
+        int split = int(1.0 + 5.0 * k);
+        col = vec3(cctv_soft(tex, clamp(sp - ivec2(split, 0), ivec2(1), ivec2(126)), CRT_SOFT).r,
+                   cctv_soft(tex, sp, CRT_SOFT).g,
+                   cctv_soft(tex, clamp(sp + ivec2(split, 0), ivec2(1), ivec2(126)), CRT_SOFT).b);
+        col = mix(col, vec3(n), 0.65 * k * k);
+        col += vec3(0.85, 0.9, 1.0) * smoothstep(0.14, 0.0, ph) * 0.7;      // the flash as the signal catches
     } else if (cctv_rgb(state, 0xDCDCDC)) {
         // STATIC: snow over the last picture
         col = mix(img, vec3(n), 0.8);

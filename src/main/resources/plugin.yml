@@ -5,7 +5,7 @@ api-version: '26.2'
 description: Placeable CCTV cameras, full-screen camera view and live monitors for vanilla clients
 author: Piia Alavesa
 website: https://github.com/alavesa/cctv-plugin
-softdepend: [FancyNpcs]
+softdepend: [FancyNpcs, PackCombiner]
 
 permissions:
   cctv.admin:

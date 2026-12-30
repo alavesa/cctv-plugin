@@ -72,6 +72,7 @@ public final class PackService implements Listener {
     }
 
     public void stop() {
+        PackCombinerHook.unregister("CCTV");
         if (http != null) http.stop();
         http = null;
         if (samePort != null) samePort.uninstall();
@@ -102,6 +103,8 @@ public final class PackService implements Listener {
                     : PackBuilder.fromJar(pluginJar, extra.get());
             Files.createDirectories(dataFolder);
             Files.write(dataFolder.resolve("cctv-pack.zip"), built.zip());
+            PackCombinerHook.register("CCTV", dataFolder.resolve("cctv-pack.zip"), 200);
+            PackCombinerHook.updated("CCTV", true);
             log.info("CCTV pack: " + built.files() + " files, " + built.zip().length / 1024 + " KB, sha1 " + built.sha1()
                     + (folder != null && Files.isDirectory(folder) ? " (from " + folder + ")" : ""));
         } catch (IOException e) {
@@ -123,7 +126,9 @@ public final class PackService implements Listener {
             }
             effective = samePort != null ? "same-port" : "http";
         }
-        if (delivery().equals("http")) {
+        if (delivery().equals("http") && PackCombinerHook.present()) {
+            log.info("PackCombiner is installed: CCTV opens no pack port of its own (pack.http.port " + cfg.packHttpPort + " stays closed).");
+        } else if (delivery().equals("http")) {
             try {
                 if (http == null) http = new PackHttpServer(cfg.packHttpBind, cfg.packHttpPort);
                 http.serve(built.zip(), built.sha1());
@@ -155,6 +160,7 @@ public final class PackService implements Listener {
 
     public void send(Player p) {
         if (built == null || cfg.packDelivery.equals("none")) return;
+        if (PackCombinerHook.handlingDelivery()) return;   // PackCombiner sends the one combined pack; checked at send time so a failed combiner falls back to this
         URI uri = uri(p);
         if (uri == null) return;
         ResourcePackRequest.Builder req = ResourcePackRequest.resourcePackRequest()

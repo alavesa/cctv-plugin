@@ -70,6 +70,7 @@ public final class CctvPlugin extends JavaPlugin {
         var pm = getServer().getPluginManager();
         pm.registerEvents(new CameraListener(cameras, () -> messages), this);
         pm.registerEvents(packs, this);
+        fi.alavesa.cctv.pack.PackCombinerHook.bridgeStatus(this, fi.alavesa.cctv.pack.PackService.PACK_ID);
         pm.registerEvents(views, this);
         pm.registerEvents(new MonitorListener(monitors, () -> messages), this);
         pm.registerEvents(terminals, this);
